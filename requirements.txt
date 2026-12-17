@@ -1,0 +1,10 @@
+fastapi
+uvicorn
+bcrypt
+pyjwt
+psycopg[binary]
+psycopg-pool
+python-dotenv
+redis
+pytest
+httpx
