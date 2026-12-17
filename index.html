@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Support Ticket System</title>
+  <style>
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { max-width: 900px; margin: 24px auto; padding: 0 16px; background: #0f172a; color: #e2e8f0; }
+    h1, h2, h3 { margin: 0 0 10px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+    input, select, textarea { background: #0f172a; color: #e2e8f0; border: 1px solid #475569; border-radius: 6px; padding: 8px 10px; }
+    textarea { width: 100%; min-height: 70px; }
+    button { background: #2563eb; color: white; border: none; border-radius: 6px; padding: 8px 14px; cursor: pointer; font-weight: 600; }
+    button.sec { background: #475569; }
+    button.danger { background: #dc2626; }
+    .hidden { display: none; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; background: #334155; }
+    .badge.agent { background: #7c3aed; }
+    .badge.redis { background: #059669; }
+    .badge.postgres { background: #0284c7; }
+    .ticket { border-top: 1px solid #334155; padding: 10px 0; cursor: pointer; }
+    .ticket:hover { background: #263349; }
+    .muted { color: #94a3b8; font-size: 13px; }
+    #msg { padding: 10px; border-radius: 6px; margin-bottom: 12px; background: #334155; }
+  </style>
+</head>
+<body>
+  <div class="row" style="justify-content: space-between; margin-bottom: 16px;">
+    <h1>Support Ticket System</h1>
+    <div id="userBar" class="hidden row">
+      <span id="userLabel"></span>
+      <button class="sec" onclick="logout()">Logout</button>
+    </div>
+  </div>
+
+  <div id="msg" class="hidden"></div>
+
+  <div id="authCard" class="card">
+    <h2>Sign In or Register</h2>
+    <div class="row">
+      <input id="username" placeholder="username" />
+      <input id="password" type="password" placeholder="password" />
+      <button onclick="login()">Login</button>
+      <button class="sec" onclick="register()">Register</button>
+    </div>
+  </div>
+
+  <div id="agentCard" class="card hidden">
+    <div class="row" style="justify-content: space-between;">
+      <h3>Agent Dashboard</h3>
+      <button class="sec" onclick="loadStats()">Refresh Stats</button>
+    </div>
+    <p id="statsLine" class="muted">Loading stats...</p>
+    <div class="row">
+      <input id="promoteUser" placeholder="username to promote" />
+      <button onclick="promote()">Promote to Agent</button>
+    </div>
+  </div>
+
+  <div id="appArea" class="hidden">
+    <div class="card">
+      <h3>New Ticket</h3>
+      <div class="row" style="margin-bottom: 8px;">
+        <input id="tTitle" placeholder="Short title" style="flex: 1;" />
+        <select id="tPriority">
+          <option value="low">low</option>
+          <option value="medium" selected>medium</option>
+          <option value="high">high</option>
+        </select>
+      </div>
+      <textarea id="tDesc" placeholder="Describe the issue..."></textarea>
+      <button style="margin-top: 8px;" onclick="createTicket()">Submit Ticket</button>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+        <h3>Tickets</h3>
+        <div class="row">
+          <select id="statusFilter" onchange="page=1; loadTickets()">
+            <option value="">All statuses</option>
+            <option value="open">open</option>
+            <option value="in_progress">in_progress</option>
+            <option value="resolved">resolved</option>
+          </select>
+          <button class="sec" onclick="if(page>1){page--; loadTickets();}">Prev</button>
+          <span id="pageLabel" class="muted">Page 1</span>
+          <button class="sec" onclick="page++; loadTickets();">Next</button>
+        </div>
+      </div>
+      <div id="ticketList"></div>
+    </div>
+
+    <div id="detailCard" class="card hidden">
+      <div class="row" style="justify-content: space-between;">
+        <h3 id="dTitle"></h3>
+        <div class="row">
+          <select id="dStatusSelect" class="hidden" onchange="updateStatus()">
+            <option value="open">open</option>
+            <option value="in_progress">in_progress</option>
+            <option value="resolved">resolved</option>
+          </select>
+          <button class="danger" onclick="deleteTicket()">Delete</button>
+        </div>
+      </div>
+      <p id="dMeta" class="muted"></p>
+      <p id="dDesc"></p>
+      <h4>Comments</h4>
+      <div id="dComments" style="margin-bottom: 10px;"></div>
+      <div class="row">
+        <input id="cBody" placeholder="Write a comment..." style="flex: 1;" />
+        <button onclick="addComment()">Reply</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+const API = "";
+let token = localStorage.getItem("st_token");
+let currentUser = null;
+let page = 1;
+let activeTicketId = null;
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function notify(text) {
+  const el = document.getElementById("msg");
+  el.textContent = text;
+  el.classList.remove("hidden");
+  setTimeout(() => el.classList.add("hidden"), 4000);
+}
+
+async function req(method, path, body) {
+  const headers = { "Content-Type": "application/json" };
+  if (token) headers["Authorization"] = "Bearer " + token;
+  const res = await fetch(API + path, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `HTTP ${res.status}`);
+  return data;
+}
+
+async function register() {
+  try {
+    const u = await req("POST", "/auth/register", {
+      username: document.getElementById("username").value,
+      password: document.getElementById("password").value
+    });
+    notify(`Registered ${u.username} (${u.role}). Now click Login.`);
+  } catch (e) { notify(e.message); }
+}
+
+async function login() {
+  try {
+    const data = await req("POST", "/auth/login", {
+      username: document.getElementById("username").value,
+      password: document.getElementById("password").value
+    });
+    token = data.access_token;
+    localStorage.setItem("st_token", token);
+    await boot();
+  } catch (e) { notify(e.message); }
+}
+
+function logout() {
+  token = null;
+  currentUser = null;
+  localStorage.removeItem("st_token");
+  renderAuth();
+}
+
+function renderAuth() {
+  const loggedIn = Boolean(currentUser);
+  document.getElementById("authCard").classList.toggle("hidden", loggedIn);
+  document.getElementById("appArea").classList.toggle("hidden", !loggedIn);
+  document.getElementById("userBar").classList.toggle("hidden", !loggedIn);
+  document.getElementById("agentCard").classList.toggle("hidden", !loggedIn || currentUser.role !== "agent");
+  document.getElementById("detailCard").classList.add("hidden");
+  if (loggedIn) {
+    document.getElementById("userLabel").innerHTML =
+      `${esc(currentUser.username)} <span class="badge ${esc(currentUser.role)}">${esc(currentUser.role)}</span>`;
+  }
+}
+
+async function boot() {
+  if (!token) { renderAuth(); return; }
+  try {
+    currentUser = await req("GET", "/auth/me");
+    renderAuth();
+    await loadTickets();
+    if (currentUser.role === "agent") await loadStats();
+  } catch {
+    logout();
+  }
+}
+
+async function loadStats() {
+  try {
+    const s = await req("GET", "/tickets/stats");
+    document.getElementById("statsLine").innerHTML =
+      `Open: <b>${s.open}</b> | In Progress: <b>${s.in_progress}</b> | Resolved: <b>${s.resolved}</b> | Total: <b>${s.total}</b> ` +
+      `<span class="badge ${esc(s.source)}">source: ${esc(s.source)}</span>`;
+  } catch (e) { notify(e.message); }
+}
+
+async function promote() {
+  try {
+    const r = await req("POST", "/auth/promote", { username: document.getElementById("promoteUser").value });
+    document.getElementById("promoteUser").value = "";
+    notify(`Promoted ${r.username} to ${r.role}`);
+  } catch (e) { notify(e.message); }
+}
+
+async function createTicket() {
+  try {
+    await req("POST", "/tickets", {
+      title: document.getElementById("tTitle").value,
+      description: document.getElementById("tDesc").value,
+      priority: document.getElementById("tPriority").value
+    });
+    document.getElementById("tTitle").value = "";
+    document.getElementById("tDesc").value = "";
+    await loadTickets();
+    if (currentUser.role === "agent") await loadStats();
+  } catch (e) { notify(e.message); }
+}
+
+async function loadTickets() {
+  const status = document.getElementById("statusFilter").value;
+  const qs = `?page=${page}&limit=10` + (status ? `&status=${status}` : "");
+  document.getElementById("pageLabel").textContent = `Page ${page}`;
+  try {
+    const list = await req("GET", "/tickets" + qs);
+    const el = document.getElementById("ticketList");
+    el.innerHTML = list.length ? list.map(t => `
+      <div class="ticket" onclick="openTicket(${Number(t.id)})">
+        <b>#${Number(t.id)} ${esc(t.title)}</b>
+        <span class="badge">${esc(t.status)}</span>
+        <span class="badge">${esc(t.priority)}</span>
+        <div class="muted">by ${esc(t.author)} · ${new Date(t.created_at).toLocaleString()}</div>
+      </div>
+    `).join("") : `<p class="muted">No tickets found.</p>`;
+  } catch (e) { notify(e.message); }
+}
+
+async function openTicket(id) {
+  try {
+    const t = await req("GET", `/tickets/${id}`);
+    activeTicketId = t.id;
+    document.getElementById("detailCard").classList.remove("hidden");
+    document.getElementById("dTitle").textContent = `#${t.id} ${t.title}`;
+    document.getElementById("dMeta").textContent = `by ${t.author} | priority: ${t.priority} | status: ${t.status}`;
+    document.getElementById("dDesc").textContent = t.description;
+
+    const sel = document.getElementById("dStatusSelect");
+    sel.classList.toggle("hidden", currentUser.role !== "agent");
+    sel.value = t.status;
+
+    document.getElementById("dComments").innerHTML = t.comments.length
+      ? t.comments.map(c => `<div><b>${esc(c.author)}</b> <span class="badge">${esc(c.author_role)}</span>: ${esc(c.body)}</div>`).join("")
+      : `<div class="muted">No comments yet.</div>`;
+  } catch (e) { notify(e.message); }
+}
+
+async function addComment() {
+  if (!activeTicketId) return;
+  try {
+    await req("POST", `/tickets/${activeTicketId}/comments`, { body: document.getElementById("cBody").value });
+    document.getElementById("cBody").value = "";
+    await openTicket(activeTicketId);
+  } catch (e) { notify(e.message); }
+}
+
+async function updateStatus() {
+  if (!activeTicketId) return;
+  try {
+    await req("PATCH", `/tickets/${activeTicketId}/status`, { status: document.getElementById("dStatusSelect").value });
+    await openTicket(activeTicketId);
+    await loadTickets();
+    await loadStats();
+  } catch (e) { notify(e.message); }
+}
+
+async function deleteTicket() {
+  if (!activeTicketId) return;
+  try {
+    await req("DELETE", `/tickets/${activeTicketId}`);
+    activeTicketId = null;
+    document.getElementById("detailCard").classList.add("hidden");
+    await loadTickets();
+    if (currentUser.role === "agent") await loadStats();
+  } catch (e) { notify(e.message); }
+}
+
+boot();
+</script>
+</body>
+</html>
