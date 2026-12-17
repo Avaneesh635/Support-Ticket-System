@@ -6,8 +6,8 @@ from dotenv import load_dotenv
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
-# Load strictly this project's own .env file
-load_dotenv(Path(__file__).parent / ".env")
+
+load_dotenv()
 
 DATABASE_URL = os.environ["DATABASE_URL"]
 REDIS_URL = os.environ["REDIS_URL"]
@@ -29,6 +29,5 @@ redis_client = redis.from_url(
 
 
 def get_db():
-    """Borrow a warm Postgres connection from the pool and return it after the request."""
     with pool.connection() as conn:
         yield conn
